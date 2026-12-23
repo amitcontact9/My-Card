@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a84ff">
+<title>My card book</title>
+<meta name="claude:search" content="A personal business card scanner and contact book. You photograph a business card in any language, AI reads and translates it, and you review the contact, add where and when you met, notes, tags and follow-ups. It also makes your own digital business card with a QR code that saves you to anyone's phone book. It finds the card's edges and straightens it, keeps front and back, and splits a photo of several cards into separate contacts. It also makes an email signature and a video-call background from your card, and tracks birthdays. Glassy iPhone-style app, similar to Covve, CamCard or HiHello.">
+<link rel="artifact-thumbnail" href="thumb.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My card book">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" type="image/png" href="icon-512.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+<div id="lock" class="lock" hidden>
+  <div class="lockbox glass">
+    <div class="lockicon" aria-hidden="true"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a84ff"/><stop offset="1" stop-color="#6e46e6"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#lg2)"/><rect x="13" y="16" width="42" height="26" rx="4" transform="rotate(-12 34 29)" fill="#fff" fill-opacity=".32" stroke="#fff" stroke-opacity=".6"/><g transform="rotate(4 30 37)"><rect x="8" y="22" width="45" height="27" rx="4" fill="#fff"/><circle cx="15.5" cy="29.5" r="3.8" fill="#0a84ff"/><rect x="22" y="27" width="16" height="2.6" rx="1.3" fill="#14203a"/><rect x="22" y="31.5" width="11" height="1.8" rx=".9" fill="#8c96aa"/><rect x="12" y="40" width="20" height="1.6" rx=".8" fill="#aab2c3"/><rect x="12" y="43.5" width="16" height="1.6" rx=".8" fill="#aab2c3"/><path d="M41 37h8v8h-8zM43 39v4h4v-4z M45 41h0" fill="#14203a" fill-rule="evenodd"/></g></svg></div>
+    <h2 id="lockTitle">Enter your passcode</h2>
+    <p id="lockMsg" class="muted">Your cards are locked.</p>
+    <div class="dots" id="lockDots"><b></b><b></b><b></b><b></b><b></b><b></b></div>
+    <div class="pad" id="lockPad"></div>
+  </div>
+</div>
+
+<main id="app">
+  <section id="v-cards" class="view">
+    <header class="top">
+      <div class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a84ff"/><stop offset="1" stop-color="#6e46e6"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#lg)"/><rect x="13" y="16" width="42" height="26" rx="4" transform="rotate(-12 34 29)" fill="#fff" fill-opacity=".32" stroke="#fff" stroke-opacity=".6"/><g transform="rotate(4 30 37)"><rect x="8" y="22" width="45" height="27" rx="4" fill="#fff"/><circle cx="15.5" cy="29.5" r="3.8" fill="#0a84ff"/><rect x="22" y="27" width="16" height="2.6" rx="1.3" fill="#14203a"/><rect x="22" y="31.5" width="11" height="1.8" rx=".9" fill="#8c96aa"/><rect x="12" y="40" width="20" height="1.6" rx=".8" fill="#aab2c3"/><rect x="12" y="43.5" width="16" height="1.6" rx=".8" fill="#aab2c3"/><path d="M41 37h8v8h-8zM43 39v4h4v-4z M45 41h0" fill="#14203a" fill-rule="evenodd"/></g></svg><div>
+        <h1>Cards</h1>
+        <p class="sub" id="cardsSub">Loading your cards…</p>
+      </div></div>
+      <button class="iconbtn glass" id="quickQr" aria-label="Show my QR code"></button>
+    </header>
+    <div id="nudges"></div>
+    <label class="search glass"><span class="ic-search" aria-hidden="true"></span>
+      <input id="q" type="search" placeholder="Search name, phone, city…" autocomplete="off" enterkeyhint="search">
+    </label>
+    <button class="askbar glass" id="tripOpen"><span class="ic" style="color:var(--blue)"></span><span>Plan a trip: who do I know in a city?</span></button>
+    <button class="askbar glass" id="askOpen" hidden><span class="ic" style="color:var(--blue)"></span><span>Ask my network, like "who do I know in API pharma in Germany?"</span></button>
+    <div class="chips scroll" id="filters" role="tablist"></div>
+    <div class="browse"><span class="muted small">Show by</span><div class="chips scroll" id="browse"></div></div>
+    <div class="chips scroll letters" id="letters"></div>
+    <div id="list" class="list"></div>
+    <p class="note" id="storeNote"></p>
+    <p class="sync glass" id="syncNote" hidden></p>
+  </section>
+
+  <section id="v-scan" class="view" hidden>
+    <header class="top"><div><h1>Scan</h1><p class="sub">Any language. Read, translated and ready to save.</p></div></header>
+    <div class="seg" id="whoseSeg" role="group" aria-label="Whose card"></div>
+    <div class="glass panel eventbar">
+      <label class="switch"><input type="checkbox" id="evOn"><span></span> Event mode</label>
+      <p class="muted small">Every card you scan is tagged to this event, so you can scan a whole stack after a conference.</p>
+      <div class="evfields" id="evFields">
+        <input id="evName" placeholder="Event name, for example CPHI Mumbai" autocomplete="off">
+        <input id="evPlace" placeholder="Place, for example Bombay Exhibition Centre" autocomplete="off">
+      </div>
+    </div>
+    <button class="btn glass livebtn" id="liveOpen" type="button">Live scan: hold the card steady and it takes the photo</button>
+    <label class="bigshot" for="camFront">
+      <span class="lens" aria-hidden="true"></span>
+      <strong id="bigLabel">Take a photo of the card</strong>
+      <span>It finds the edges, straightens the card and reads it</span>
+    </label>
+    <div class="row2">
+      <label class="btn glass" for="pickOne">Choose a photo</label>
+      <label class="btn glass" for="pickMany" id="stackBtn">Scan a stack</label>
+    </div>
+    <div class="row2">
+      <label class="btn glass" for="pickGroup" id="groupBtn">Several cards in one photo</label>
+      <label class="btn glass" for="pickQr">Scan a QR code or badge</label>
+    </div>
+    <button class="linkbtn" id="typeIn">Type a card in by hand</button>
+    <div class="glass panel">
+      <h3>Saved scan quality</h3>
+      <div class="seg" id="qualSeg" role="group" aria-label="Saved scan quality"></div>
+      <p class="muted small" id="qualNote"></p>
+    </div>
+    <div id="scanStatus" class="glass panel" hidden></div>
+    <div id="queue" class="list"></div>
+    <div class="chips scroll" id="ocrLangs" hidden></div>
+    <p class="note" id="aiNote"></p>
+  </section>
+
+  <section id="v-mycard" class="view" hidden>
+    <header class="top"><div><h1>My card</h1><p class="sub">Anyone can scan this with their phone camera to save you.</p></div></header>
+    <div class="chips scroll" id="myCards"></div>
+    <div class="row2"><label class="btn glass" for="camMine">Scan my printed card</label><span class="muted small" id="myScanMsg"></span></div>
+    <div class="bizcard" id="bizcard"></div>
+    <div class="printed" id="myPrinted"></div>
+    <div class="qrwrap glass" id="qrBox"></div>
+    <div class="row3">
+      <button class="btn primary" id="qrFull">Show full screen</button>
+      <button class="btn glass" id="myDownload">Save as contact file</button>
+      <button class="btn glass" id="myCopy">Copy my details</button>
+    </div>
+    <details class="glass panel" id="sigWrap">
+      <summary>Email signature from this card</summary>
+      <div class="sigprev" id="sigPrev"></div>
+      <label class="check"><input type="checkbox" id="sigQr"> Add a small QR code picture (some mail apps drop pictures)</label>
+      <div class="row2"><button class="btn primary" id="sigCopy" type="button">Copy signature</button><button class="btn glass" id="sigText" type="button">Copy as plain text</button></div>
+      <p class="muted small">On iPhone: Settings, Mail, Signature, then paste.</p>
+    </details>
+    <details class="glass panel">
+      <summary>Video-call background</summary>
+      <p class="muted small">A 1920 by 1080 picture with your name and QR code, for Zoom, Teams or Meet.</p>
+      <div id="bgPrev" class="bgprev"></div>
+      <button class="btn glass" id="bgMake" type="button">Make and save the background</button>
+    </details>
+    <details class="glass panel">
+      <summary>Home Screen shortcut to your QR code</summary>
+      <p class="small">Open this link in Safari, then tap Share and Add to Home Screen. The icon opens straight to your full-screen QR code.</p>
+      <p class="small"><code id="qrLink">https://claude.ai/artifact/XbNjPPRn859ohEWb5inMqk#myqr</code></p>
+      <button class="btn glass" id="qrLinkCopy" type="button">Copy the link</button>
+    </details>
+    <details class="glass panel" id="myEditWrap" open>
+      <summary>Edit this card</summary>
+      <form id="myForm" class="form" autocomplete="on">
+        <label>Card name<input id="m_label" placeholder="Work, Personal" autocomplete="off"></label>
+        <label>Full name<input id="m_name" autocomplete="name"></label>
+        <label>Title<input id="m_title" autocomplete="organization-title"></label>
+        <label>Company<input id="m_company" autocomplete="organization"></label>
+        <label>Mobile<input id="m_mobile" type="tel" autocomplete="tel"></label>
+        <label>Office phone<input id="m_work" type="tel" autocomplete="off"></label>
+        <label>Email<input id="m_email" type="email" autocomplete="email"></label>
+        <label>Website<input id="m_website" inputmode="url" autocomplete="url"></label>
+        <label>LinkedIn link<input id="m_linkedin" inputmode="url" autocomplete="off"></label>
+        <label>Address<textarea id="m_address" rows="2" autocomplete="street-address"></textarea></label>
+        <label>One line about you<input id="m_tagline" autocomplete="off"></label>
+        <div class="swatches" id="m_swatches"></div>
+        <div class="row2">
+          <button type="submit" class="btn primary">Save card</button>
+          <button type="button" class="btn glass danger" id="myDelete">Delete this card</button>
+        </div>
+      </form>
+    </details>
+  </section>
+
+  <section id="v-more" class="view" hidden>
+    <header class="top"><div><h1>More</h1><p class="sub">Look, privacy, reminders, backup and setup.</p></div></header>
+    <div class="glass panel">
+      <h3>Look</h3>
+      <div class="seg" id="lookSeg" role="group" aria-label="Light or dark"></div>
+      <h3 style="margin-top:16px">Background</h3>
+      <div class="skypick" id="skyPick"></div>
+    </div>
+    <div class="glass panel">
+      <h3>Passcode lock</h3>
+      <p class="muted small" id="lockState">No passcode set.</p>
+      <div class="row2"><button class="btn glass" id="lockSet">Set a passcode</button><button class="btn glass" id="lockOff" hidden>Turn off</button></div>
+      <button class="btn glass" id="lockNow" hidden>Lock now</button>
+    </div>
+    <div class="glass panel">
+      <h3>Keep in touch</h3>
+      <p class="muted small">Starred people follow their stars: 5 stars every month, 4 every 2 months, 3 every 3 months, 2 every 4 months, 1 every 6 months. For people without stars, remind me after</p>
+      <div class="seg" id="nudgeDays"></div>
+    </div>
+    <div class="glass panel needs-claude">
+      <h3>Smart tags</h3>
+      <p class="muted small">Claude suggests tags for industry, country and event on contacts that have none. You see them all before anything changes.</p>
+      <button class="btn glass" id="tagGo">Suggest tags</button>
+      <div id="tagOut"></div>
+    </div>
+    <div class="glass panel">
+      <h3>My writing style</h3>
+      <p class="muted small">Paste one or two emails you wrote. Follow-up drafts will sound like you.</p>
+      <textarea id="styleSample" rows="4" placeholder="Hi Rahul, great meeting you at…"></textarea>
+      <button class="btn glass" id="styleSave">Save style</button>
+    </div>
+    <div class="glass panel">
+      <h3>Backup and phone contacts</h3>
+      <p class="muted small" id="countLine"></p>
+      <p class="muted small" id="lastBackup"></p>
+      <div class="stack-btns">
+        <button class="btn glass" id="expVcf">Save all to iPhone Contacts (.zip)</button>
+        <button class="btn glass" id="expCsv">Export for Google Contacts (.csv)</button>
+        <button class="btn glass" id="expJson">Full backup (.json)</button>
+        <button class="btn glass" id="expZip">Backup with card photos (.zip)</button>
+        <label class="btn glass" for="impFile">Restore a backup, or import .vcf, .csv or Excel</label>
+      </div>
+      <input type="file" id="impFile" accept=".json,.zip,.vcf,.csv,.xlsx,.xls,text/vcard,text/csv,application/json,application/zip" hidden>
+      <p class="muted small" id="impMsg"></p>
+    </div>
+    <div class="glass panel">
+      <h3>Add it to your home screen</h3>
+      <ol class="small">
+        <li id="homeStep1">Open this page in Safari on your iPhone, signed in to Claude.</li>
+        <li>Tap the Share button, then <b>Add to Home Screen</b>.</li>
+        <li>Open it from the new icon like any app.</li>
+      </ol>
+    </div>
+    <div class="glass panel">
+      <h3>Where your cards are kept</h3>
+      <p class="small" id="whereKept">Checking…</p>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar glass" aria-label="Sections">
+  <a href="#cards" data-v="cards"><span class="ic ic-cards"></span>Cards</a>
+  <a href="#mycard" data-v="mycard"><span class="ic ic-qr"></span>My card</a>
+  <label class="shutter" for="camFront" aria-label="Scan a card"><span></span></label>
+  <a href="#scan" data-v="scan"><span class="ic ic-scan"></span>Scan</a>
+  <a href="#more" data-v="more"><span class="ic ic-more"></span>More</a>
+</nav>
+
+<input type="file" id="camFront" accept="image/*" capture="environment" hidden>
+<input type="file" id="camBack" accept="image/*" capture="environment" hidden>
+<input type="file" id="pickOne" accept="image/*" hidden>
+<input type="file" id="pickMany" accept="image/*" multiple hidden>
+<input type="file" id="pickGroup" accept="image/*" hidden>
+<input type="file" id="camMine" accept="image/*" capture="environment" hidden>
+<input type="file" id="pickQr" accept="image/*" hidden>
+
+<div class="sheet" id="sh-detail" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Contact">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <div id="detail"></div>
+</div></div>
+
+<div class="sheet" id="sh-edit" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Edit contact">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2 id="editTitle">Check the details</h2>
+  <div id="editImgs" class="imgs"></div>
+  <div id="editBanner"></div>
+  <form id="editForm" class="form">
+    <div class="namerow"><label class="pre">Prefix<input id="e_prefix" autocomplete="off" placeholder="Dr" maxlength="12"></label><label>Name<input id="e_name" autocomplete="off"></label></div>
+    <label class="native" hidden>Name as printed<input id="e_nameNative" autocomplete="off"></label>
+    <label>Title<input id="e_title" autocomplete="off"></label>
+    <label>Company<input id="e_company" autocomplete="off"></label>
+    <label class="native" hidden>Company as printed<input id="e_companyNative" autocomplete="off"></label>
+    <fieldset><legend>Phones</legend><div id="e_phones"></div><button type="button" class="linkbtn" id="addPhone">Add a phone</button></fieldset>
+    <fieldset><legend>Emails</legend><div id="e_emails"></div><button type="button" class="linkbtn" id="addEmail">Add an email</button></fieldset>
+    <label>Website<input id="e_website" inputmode="url" autocomplete="off"></label>
+    <label>LinkedIn link<input id="e_linkedin" inputmode="url" autocomplete="off"></label>
+    <label>Address<textarea id="e_address" rows="2"></textarea></label>
+    <div class="grid2">
+      <label>City<input id="e_city" autocomplete="off"></label>
+      <label>Country<input id="e_country" autocomplete="off"></label>
+    </div>
+    <label>Products or services<input id="e_products" autocomplete="off" placeholder="What they make, sell or do"></label>
+    <div class="grid2">
+      <label>Date met<input id="e_metAt" type="date"></label>
+      <label>Follow up on<input id="e_followUp" type="date"></label>
+    </div>
+    <div class="grid2">
+      <label>Birthday<input id="e_bday" type="date"></label>
+      <label class="check"><input type="checkbox" id="e_bdayNoYear"> Year not known</label>
+    </div>
+    <div class="grid2">
+      <label>Other key date<input id="e_kdLabel" autocomplete="off" placeholder="Anniversary, company day"></label>
+      <label>Date<input id="e_kdDate" type="date"></label>
+    </div>
+    <div class="quick" id="fuQuick"></div>
+    <label>Where you met<input id="e_place" autocomplete="off" placeholder="Office, hotel, city"></label>
+    <label>Event or meeting<input id="e_event" list="eventList" autocomplete="off"></label>
+    <label>Introduced by<input id="e_introducedBy" list="peopleList" autocomplete="off"></label>
+    <label>Priority<select id="e_stars"><option value="0">No stars</option><option value="1">★ Say hello every 6 months</option><option value="2">★★ Every 4 months</option><option value="3">★★★ Every 3 months</option><option value="4">★★★★ Every 2 months</option><option value="5">★★★★★ Every month</option></select></label>
+    <label>Tags<input id="e_tags" autocomplete="off" placeholder="supplier, investor, API"></label>
+    <label class="noteslabel">Notes <span class="micwrap"><button type="button" class="mic" id="micBtn" aria-label="Speak a note"></button></span>
+      <textarea id="e_notes" rows="4" placeholder="What you talked about, what they need, next step"></textarea></label>
+    <p class="muted small" id="micHint"></p>
+    <p class="muted small">Recording a conversation? Ask the other person first.</p>
+    <details id="e_origWrap" hidden><summary>Card as printed and its translation</summary>
+      <label>Language<input id="e_lang" autocomplete="off"></label>
+      <label>Text as printed<textarea id="e_original" rows="4"></textarea></label>
+      <label>English translation<textarea id="e_translation" rows="4"></textarea></label>
+    </details>
+    <div class="row2 sticky">
+      <button type="submit" class="btn primary" id="saveBtn">Save contact</button>
+      <button type="button" class="btn glass" id="addBack">Add back side</button>
+    </div>
+    <button type="button" class="btn glass" id="readAgain" hidden>Read the card again</button>
+  </form>
+  <datalist id="eventList"></datalist><datalist id="peopleList"></datalist>
+</div></div>
+
+<div class="sheet" id="sh-send" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Send my card">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2 id="sendTitle">Send my card</h2>
+  <p class="muted small">This opens your own Mail or WhatsApp with the message ready. You check it and press Send there.</p>
+  <form class="form" id="sendForm">
+    <label id="s_cardWrap">Which card<select id="s_card"></select></label>
+    <label>To email<input id="s_email" type="email" autocomplete="off"></label>
+    <label>To WhatsApp number<input id="s_phone" type="tel" autocomplete="off"></label>
+    <label>Subject<input id="s_subject" autocomplete="off"></label>
+    <label>Message<textarea id="s_body" rows="10"></textarea></label>
+    <button type="button" class="btn glass" id="s_ai">Write it with AI from my notes</button>
+    <p class="muted small" id="s_aiMsg"></p>
+    <div class="row3">
+      <a class="btn primary" id="s_mail" href="#" target="_blank" rel="noopener">Open in Mail</a>
+      <a class="btn glass" id="s_wa" href="#" target="_blank" rel="noopener">Open WhatsApp</a>
+      <button type="button" class="btn glass" id="s_copy">Copy message</button>
+    </div>
+  </form>
+</div></div>
+
+<div class="sheet" id="sh-brief" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Meeting brief">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2 id="briefTitle">Meeting brief</h2>
+  <div id="briefBody" class="brief"></div>
+  <div class="row2"><button class="btn glass" id="briefRedo">Make a fresh brief</button><button class="btn glass" id="briefCopy">Copy brief</button></div>
+</div></div>
+
+<div class="sheet" id="sh-askn" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Ask my network">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2>Ask my network</h2>
+  <form id="asknForm" class="form"><input id="asknQ" placeholder="Who do I know in API pharma in Germany?" autocomplete="off" enterkeyhint="search"><button class="btn primary" type="submit">Ask</button></form>
+  <div id="asknOut" class="brief"></div>
+  <div id="asknList" class="list"></div>
+</div></div>
+
+<div class="sheet" id="sh-crop" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Adjust edges">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2>Adjust the edges</h2>
+  <p class="muted small">Drag the four white dots onto the card's corners.</p>
+  <div class="cropwrap"><canvas id="cropCv" aria-label="Photo with the card's corners"></canvas></div>
+  <div class="row3"><button class="btn glass" id="cropWhole" type="button">Use whole photo</button><button class="btn glass" id="cropReset" type="button">Back to found edges</button><button class="btn primary" id="cropApply" type="button">Straighten</button></div>
+</div></div>
+
+<div class="sheet" id="sh-talk" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Record a talk">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2>Notes from a talk with <span id="talkWho"></span></h2>
+  <p class="muted small">The words are typed as you speak; no sound is kept.</p>
+  <button class="btn primary" id="talkGo" type="button">Start recording</button>
+  <p class="muted small" id="talkMsg"></p>
+  <textarea id="talkText" rows="10" placeholder="What was said, what they need, next steps"></textarea>
+  <button class="btn glass" id="talkSave" type="button">Add to notes and summarise</button>
+</div></div>
+
+<div class="sheet" id="sh-news" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="What's new">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2>What's new with my 5-star people</h2>
+  <div id="newsBody"></div>
+  <button class="btn primary" id="newsGo" type="button">Check the web now</button>
+</div></div>
+
+<div class="sheet" id="sh-live" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Live scan">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2>Live scan</h2>
+  <div class="livewrap"><video id="liveVideo" playsinline muted></video><canvas id="liveOverlay"></canvas></div>
+  <p class="small" id="liveMsg"></p>
+  <button class="btn glass" id="liveShoot" type="button">Take it now</button>
+</div></div>
+
+<div class="sheet" id="sh-trip" hidden><div class="sheetbody glass" role="dialog" aria-modal="true" aria-label="Plan a trip">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2>Plan a trip</h2>
+  <input id="tripCity" list="tripList" placeholder="City, for example Mumbai" autocomplete="off"><datalist id="tripList"></datalist>
+  <div id="tripOut" class="list" style="margin-top:12px"></div>
+</div></div>
+
+<div class="sheet" id="sh-qr" hidden><div class="sheetbody qrfull" role="dialog" aria-modal="true" aria-label="QR code">
+  <button class="close dark" data-close aria-label="Close"></button>
+  <div id="qrBig"></div>
+  <p id="qrCaption"></p>
+</div></div>
+
+<div class="sheet" id="sh-ask" hidden><div class="sheetbody glass small-sheet" role="alertdialog" aria-modal="true">
+  <h2 id="askTitle"></h2><p id="askText" class="muted"></p>
+  <div class="row2"><button class="btn glass" id="askNo">Cancel</button><button class="btn primary" id="askYes">OK</button></div>
+</div></div>
+
+<div class="sheet" id="sh-text" hidden><div class="sheetbody glass" role="dialog" aria-modal="true">
+  <div class="grab"></div><button class="close" data-close aria-label="Close"></button>
+  <h2 id="textTitle"></h2><p class="muted small" id="textHint"></p>
+  <textarea id="textOut" rows="12" readonly></textarea>
+  <button class="btn primary" id="textCopy">Copy</button>
+</div></div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';s.onload=function(){window.dispatchEvent(new Event('qrready'))};document.head.appendChild(s)"></script>
+<script src="lib.js"></script>
+<script src="scan.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

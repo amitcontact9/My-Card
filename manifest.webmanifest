@@ -1,0 +1,14 @@
+{
+  "name": "My card book",
+  "short_name": "My card book",
+  "description": "Scan business cards, keep your contacts, and share your own QR card.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eef3fb",
+  "theme_color": "#0a84ff",
+  "icons": [
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
