@@ -461,7 +461,7 @@ function renderList() {
   }
   if (!html) {
     html = loaded && !all.length
-      ? '<div class="empty glass"><div class="art"></div><h2>Scan your first card</h2><p class="muted">Tap the blue button below. Point at the card, take the photo, and it reads itself, in any language.</p><label class="btn primary" for="camFront">Scan a card</label></div>'
+      ? '<div class="empty glass"><div class="art"></div><h2>Scan your first card</h2><p class="muted">Tap the blue button below. Point at the card, take the photo, and it reads itself' + (STANDALONE ? "." : ", in any language.") + '</p><label class="btn primary" for="camFront">Scan a card</label></div>'
       : loaded ? '<p class="note">Nobody matches that.</p>' : "";
   }
   $("list").innerHTML = html;
@@ -1091,6 +1091,7 @@ $("addBack").addEventListener("click", () => $("camBack").click());
 $("typeIn").addEventListener("click", () => { draft = { c: baseNew(), frontBlob: null, backBlob: null, isNew: true }; openEditor(null, true); });
 
 function renderScanNote() {
+  if (STANDALONE) $("scanSub").textContent = "Read on your phone, then check and save.";
   $("groupBtn").setAttribute("aria-disabled", String(!canRead()));
   renderOcrLangs();
   $("askOpen").hidden = !SAMPLE;
