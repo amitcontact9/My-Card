@@ -400,7 +400,12 @@ var BC = (function () {
   const CO_RE = /\b(ltd|limited|pvt|private|llp|llc|inc|incorporated|gmbh|ag|s\.?a\.?|plc|co\.|company|corp|corporation|industries|enterprises|pharma|pharmaceuticals?|labs?|laboratories|technologies|technology|tech|systems|solutions|software|exports?|imports?|traders?|trading|group|hospital|clinic|hotels?|foods?|builders|construction|motors|automobiles|consulting|consultants|associates|studio|realty|real estate|infra|infrastructure|logistics|analytics|chem|chemicals|finance|financial|capital|bank|textiles|silks|marine|spices|energy|power|jewels|jewellers|agro|electronics|engineering|works|steel|polymers|plastics|biotech|bio|life ?sciences|healthcare|media|ventures|holdings|international|global|services|fiction|株式会社|有限公司)\b/i;
   const HONOR_RE = /^(mr|mrs|ms|miss|shri|sri|smt|kumari|selvi|thiru|herr|frau)\.?\s+/i;
   const PREFIX_RE = /^((?:dr|prof|ca|cs|adv|er)\.?(?:-ing\.?)?)\s+/i;
+  const CCODE = { "1": 1, "7": 1, "20": 1, "27": 1, "30": 1, "31": 1, "32": 1, "33": 1, "34": 1, "39": 1, "41": 1, "44": 1, "49": 1, "60": 1, "61": 1, "62": 1, "63": 1, "64": 1, "65": 1, "66": 1, "81": 1, "82": 1, "84": 1, "86": 1, "90": 1, "91": 1, "92": 1, "94": 1, "966": 1, "971": 1, "974": 1, "977": 1, "880": 1, "852": 1, "886": 1 };
   function fmtPhone(raw, defaultCountry) {
+    const br = String(raw).match(/^\s*\(\+?(\d{1,3})\)\s*([\d\s.-]{7,})$/); // "(65) 6000 1234"
+    if (br && CCODE[br[1]] && br[2].replace(/\D/g, "").length >= 7 && br[2].replace(/\D/g, "").length <= 11) raw = "+" + br[1] + " " + br[2];
+    const dash = String(raw).match(/^\s*(\d{2,3})-(\d{7,11})\s*$/); // "91-9800012345"
+    if (dash && CCODE[dash[1]] && !/^0/.test(dash[1])) raw = "+" + dash[1] + " " + dash[2];
     let s = String(raw).replace(/[^\d+]/g, "");
     if (s.startsWith("00")) s = "+" + s.slice(2);
     if (!s.startsWith("+")) {
@@ -408,6 +413,12 @@ var BC = (function () {
       if ((defaultCountry || "91") === "91" && /^[6-9]\d{9}$/.test(d)) s = "+91" + d;
       else if ((defaultCountry || "91") === "91" && /^\d{10}$/.test(d) && /^0/.test(s)) s = "+91" + d;
       else return String(raw).trim();
+    }
+    if (!/^\+91/.test(s) && /^\+/.test(s)) {
+      const t = String(raw).replace(/[^\d+ ]/g, " ").replace(/\s+/g, " ").trim();
+      if (/^\+\d{1,3} /.test(t) && CCODE[t.slice(1).split(" ")[0]]) return t;
+      const d = t.replace(/\D/g, ""); const cc = [3, 2, 1].map(n => d.slice(0, n)).find(c => CCODE[c]);
+      return cc ? "+" + cc + " " + t.replace(/^\+\s*/, "").replace(/\s+/g, " ").slice(cc.length).trim().replace(/^(\d)/, "$1") : t;
     }
     const m = s.match(/^\+91(\d{10})$/);
     if (m) return /^[6-9]/.test(m[1]) ? "+91 " + m[1].slice(0, 5) + " " + m[1].slice(5) : "+91 " + m[1].slice(0, 2) + " " + m[1].slice(2, 6) + " " + m[1].slice(6);
@@ -417,41 +428,65 @@ var BC = (function () {
   function parseCardText(lines, opt) {
     opt = opt || {};
     const out = { name: "", prefix: "", title: "", company: "", phones: [], emails: [], website: "", linkedin: "", address: "", city: "", country: "", original: "" };
-    const L = (lines || []).map(l => ({ text: String(l.text || "").replace(/[|¦•·]+/g, " · ").replace(/\s+/g, " ").trim(), h: +l.h || 0 }))
-      .map(l => Object.assign(l, { text: l.text.replace(/^[^\p{L}\p{N}+@(]+|[^\p{L}\p{N}).]+$/gu, "").replace(/^(?:[0Oo@©®]\)?|\(?[0Oo]\)|[©®•]|[a-z0-9]\)?)\s+(?=\p{Lu})/u, "").trim() }))
+    const L = (lines || []).map(l => ({ text: String(l.text || "").replace(/[|¦•·]+/g, " · ").replace(/\s+/g, " ").trim(), h: +l.h || 0, conf: l.conf == null ? 90 : +l.conf, back: !!l.back }))
+      .map(l => Object.assign(l, { text: l.text.replace(/^[^\p{L}\p{N}+@(]+|[^\p{L}\p{N}).]+$/gu, "").replace(/^(?:[0Oo@©®]\)?|\(?[0Oo]\)|[©®•]|[a-z0-9]\)|[a-z])\s+(?=\p{Lu})/u, "").trim() }))
       .map(l => { // an email read with spaces for dots: "rohit bhatt@ acme example"
         if (!/@/.test(l.text) || /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/.test(l.text)) return l;
         const m = l.text.match(/([A-Za-z0-9._%+-]+(?: [A-Za-z0-9._%+-]+)?) ?@ ?([A-Za-z0-9-]+(?:[ .][A-Za-z0-9-]+){1,3})/);
         if (!m) return l;
         return Object.assign(l, { text: l.text.replace(m[0], m[1].replace(/ /g, ".") + "@" + m[2].replace(/ /g, ".")), fixed: true });
       })
-      .flatMap(l => /@|https?:|www\./i.test(l.text) && !/\s[·•|]\s/.test(l.text) ? [l] : l.text.split(/\s+[·•|–—+-]\s+|\s+\/\s+/u).flatMap(t => { const m = t.match(/^([^,]{3,40}),\s+(.+)$/); return m && !TITLE_RE.test(m[1]) && !/\d/.test(m[1]) && TITLE_RE.test(m[2]) && /^\p{Lu}/u.test(m[1]) ? [m[1], m[2]] : [t]; }).map(t => ({ text: t.trim(), h: l.h, fixed: l.fixed })))
+      .map(l => Object.assign(l, { text: l.text.replace(/(\d[A-Za-z]?)\s+[-–]\s+(?=\d)/g, "$1-") }))
+      .flatMap(l => /@|https?:|www\./i.test(l.text) && !/\s[·•|]\s/.test(l.text) ? [l] : l.text.split(/\s+[·•|–—-]\s+|\s+\+\s+(?!\d)|\s+\/\s+/u).flatMap(t => { const m = t.match(/^([^,]{3,40}),\s+(.+)$/); return m && !TITLE_RE.test(m[1]) && !/\d/.test(m[1]) && TITLE_RE.test(m[2]) && /^\p{Lu}/u.test(m[1]) ? [m[1], m[2]] : [t]; }).map(t => ({ text: t.trim(), h: l.h, fixed: l.fixed, conf: l.conf, back: l.back })))
       .filter(l => l.text.length >= 2 && /[\p{L}\p{N}]/u.test(l.text));
     out.original = L.map(l => l.text).join("\n");
     const used = new Set();
     const all = L.map(l => l.text).join("\n");
     // emails
-    const em = all.replace(/\s*@\s*/g, "@").match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || [];
+    const em = all.replace(/\s*@\s*/g, "@").replace(/(@[A-Za-z0-9-]+)\.\s+([A-Za-z]{2,10})\b/g, "$1.$2").match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || [];
     out.emails = [...new Set(em.map(e => e.replace(/[.,;]+$/, "").toLowerCase()))];
     // websites and LinkedIn
     const li = all.match(/linkedin\.com\/in\/[A-Za-z0-9_-]+/i); if (li) out.linkedin = "https://www." + li[0];
-    const webs = (all.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g, " ").match(/\b(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|co\.in|org|net|io|ai|co|biz|info|example|de|ae|cn|jp|uk|co\.uk|us|sg|ch)\b/gi) || []).filter(w => !/linkedin/i.test(w));
-    if (webs.length) out.website = webs[0].replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase();
+    const webs = (all.replace(/\bwww\s*\.\s*/gi, "www.").replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g, " ").match(/\b(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|co\.in|org|net|io|ai|co|biz|info|example|de|ae|cn|jp|uk|co\.uk|us|sg|ch|sa|ru|it|fr|es|nl|au|ca|health|com\.sa|com\.cn|co\.jp|be|se|pl|tr|eg|my|th|id|vn|kr|hk|tw|nz|za|ie|pt|at|dk|no|fi)\b/gi) || []).filter(w => !/linkedin/i.test(w));
+    const cyrWeb = all.match(/[а-яё0-9-]{3,}\.рф(?![а-яё])/i); if (!webs.length && cyrWeb) webs.push(cyrWeb[0]);
+    if (webs.length) out.website = webs[0].replace(/^https?:\/\//i, "").replace(/^(?:w[a-z]{0,4}|vv[a-z]{0,3})\./i, "").replace(/^www\./i, "").toLowerCase();
+    if (out.website) { // "nbrightwavecanada.com" beside asha@brightwave.example
+      const dw = ((out.emails[0] || "").split("@")[1] || "").split(".")[0];
+      const lab = out.website.split(".")[0];
+      if (dw.length >= 5 && lab !== dw && !lab.startsWith(dw) && edit(lab.slice(0, dw.length), dw) === 1) out.website = dw + lab.slice(dw.length) + out.website.slice(lab.length);
+      if (dw.length >= 5 && lab.length >= dw.length - 1 && lab !== dw && edit(lab, dw) === 1) out.website = dw + out.website.slice(lab.length);
+    }
+    const COUNTRIES = [["India", "91"], ["Singapore", "65"], ["Canada", "1"], ["United States", "1"], ["USA", "1"], ["U.S.A", "1"], ["United Kingdom", "44"], ["UK", "44"], ["Germany", "49"], ["Deutschland", "49"], ["France", "33"], ["Switzerland", "41"], ["Netherlands", "31"], ["Italy", "39"], ["Spain", "34"], ["China", "86"], ["P.R.China", "86"], ["Japan", "81"], ["Korea", "82"], ["UAE", "971"], ["U.A.E", "971"], ["Dubai", "971"], ["Saudi Arabia", "966"], ["Qatar", "974"], ["Malaysia", "60"], ["Thailand", "66"], ["Indonesia", "62"], ["Vietnam", "84"], ["Australia", "61"], ["New Zealand", "64"], ["Bangladesh", "880"], ["Sri Lanka", "94"], ["Nepal", "977"], ["Hong Kong", "852"], ["Taiwan", "886"], ["Turkey", "90"], ["Egypt", "20"], ["South Africa", "27"]];
+    for (const [c, code] of COUNTRIES) if (new RegExp("(^|[^A-Za-z])" + c.replace(/\./g, "\\.") + "($|[^A-Za-z])", c.length <= 3 ? "" : "i").test(all)) { out.country = c.replace(/^(USA|U\.S\.A)$/, "United States").replace(/^(UK)$/, "United Kingdom").replace(/^(U\.A\.E|Dubai)$/, "UAE").replace("Deutschland", "Germany").replace("P.R.China", "China"); opt.country = opt.country || code; break; }
+    if (!out.country && /[\u4e00-\u9fff]{1,6}[省市](?:[\u4e00-\u9fff]|$)/.test(all) && !/[\u3040-\u30ff]/.test(all)) { out.country = "China"; opt.country = opt.country || "86"; }
+    if (!out.country) {
+      const TLD = { jp: ["Japan", "81"], ru: ["Russia", "7"], "рф": ["Russia", "7"], it: ["Italy", "39"], sa: ["Saudi Arabia", "966"], cn: ["China", "86"], sg: ["Singapore", "65"], de: ["Germany", "49"], fr: ["France", "33"], es: ["Spain", "34"], ae: ["UAE", "971"], uk: ["United Kingdom", "44"], ca: ["Canada", "1"], au: ["Australia", "61"], kr: ["Korea", "82"], ch: ["Switzerland", "41"], nl: ["Netherlands", "31"], in: ["India", "91"] };
+      const ends = (all.match(/[A-Za-z0-9-]+\.(?:co\.)?([a-z]{2}|рф)\b/gi) || []).map(x => x.toLowerCase().split(".").pop());
+      const hit = ends.map(e => TLD[e]).find(Boolean)
+        || (/東京|大阪|京都|名古屋|横浜|株式会社|〒/.test(all) ? ["Japan", "81"] : null)
+        || (/Москва|Санкт|Россия|\bг\.\s*[А-Я]/.test(all) ? ["Russia", "7"] : null);
+      if (hit) { out.country = hit[0]; opt.country = opt.country || hit[1]; }
+    }
     // phones, with a label from the word in front
     L.forEach((l, i) => {
-      const t = l.text;
-      const re = /(?:(mob(?:ile)?|m|cell|tel|t|ph(?:one)?|off(?:ice)?|o|fax|f|w|whatsapp|direct|d)\.?\s*[:.]?\s*)?(\+?\(?\d[\d\s().-]{6,}\d)/gi;
+      const t = l.text.replace(/\+\s+(?=\d)/g, "+");
+      const re = /(?:(mob(?:ile)?|m|cell|tel|t|ph(?:one)?|off(?:ice)?|o|fax|f|w|whatsapp|direct|d|携帯|手机|电话|传真|固话|移动电话|qq)\.?\s*[:.：]?\s*)?(\+?\(?\d[\d\s().-]{6,}\d)/gi;
       let m, hit = false;
       while ((m = re.exec(t))) {
         const digits = m[2].replace(/\D/g, "");
         if (digits.length < 8 || digits.length > 15 || /^(\d)\1+$/.test(digits.replace(/^0+/, "")) || /^0+$/.test(digits.slice(0, 6))) continue;
         if (/^(19|20)\d{2}$/.test(digits)) continue;
         if (/\b(?:gst|gstin|cin|pan|pin|pincode|zip)\b/i.test(t.slice(Math.max(0, m.index - 10), m.index + 2))) continue;
+        if (/qq/i.test(m[1] || "") || /qq\s*[:：]?\s*$/i.test(t.slice(Math.max(0, m.index - 6), m.index + (m[1] ? m[1].length : 0)))) { hit = true; continue; }
+        if (/^\(\d{6}\)$/.test(m[2].trim())) continue;
         if (/^\d{6}$/.test(digits)) continue;
         const w = (m[1] || "").toLowerCase();
-        const label = /^f/.test(w) ? "fax" : /^(tel|t|ph|phone|off|office|o|d|direct)$/.test(w) ? "work" : /whatsapp|^w$/.test(w) ? "whatsapp" : "mobile";
+        const dg = m[2].replace(/\D/g, "");
+        const label = /^f|传真/.test(w) ? "fax" : /^(tel|t|ph|phone|off|office|o|d|direct)$|电话|固话/.test(w) ? "work" : /whatsapp|^w$/.test(w) ? "whatsapp" : /手机|移动|^m/.test(w) ? "mobile" : (opt.country === "86" && /^0\d{2,3}/.test(dg)) ? "work" : "mobile";
         const n = fmtPhone(m[2], opt.country);
-        if (!out.phones.some(p => p.number.replace(/\D/g, "").slice(-10) === n.replace(/\D/g, "").slice(-10))) out.phones.push({ label, number: n });
+        const same = out.phones.find(p => p.number.replace(/\D/g, "").slice(-9) === n.replace(/\D/g, "").slice(-9));
+        if (!same) out.phones.push({ label, number: n, explicit: !!w });
+        else if (w && !same.explicit) { same.label = label; same.explicit = true; }
         hit = true;
       }
       if (hit || /@/.test(t) || (out.website && t.toLowerCase().includes(out.website))) used.add(i);
@@ -461,34 +496,84 @@ var BC = (function () {
     const isNameish = t => { const w = t.replace(PREFIX_RE, "").replace(HONOR_RE, "").replace(/(^|\s)l(?=[aeiouy][a-z])/g, "$1I").split(/\s+/); return w.length >= 1 && w.length <= 5 && w.every(x => /^[\p{Lu}][\p{L}'’.-]*$/u.test(x) || /^[\p{L}][\p{L}'’.-]*$/u.test(x) && !/^[a-z]/.test(x)) && !/\d/.test(t) && !TITLE_RE.test(t) && !CO_RE.test(t); };
     // company
     const dom = (out.emails[0] || "").split("@")[1] || out.website || "";
+    const webWord = (out.website || "").split(".")[0].replace(/[^a-z]/g, "");
     const domWord = dom.split(".")[0].replace(/[^a-z]/g, "");
-    const coScore = l => (CO_RE.test(l.text) ? 3 : 0) + (domWord.length > 3 && l.text.toLowerCase().replace(/[^a-z]/g, "").includes(domWord.slice(0, Math.min(6, domWord.length))) ? 2 : 0) + (l.text === l.text.toUpperCase() && /[A-Z]{3}/.test(l.text) && l.text.split(" ").length <= 6 ? 1 : 0) - (TITLE_RE.test(l.text) ? 2 : 0) - (l.text.split(" ").length > 7 ? 2 : 0);
-    const coL = rest.slice().sort((a, b) => coScore(b) - coScore(a))[0];
-    if (coL && coScore(coL) >= 2) {
+    const END_RE = /\b(ltd\.?|limited|pvt\.?|inc\.?|llp|llc|gmbh|plc|corporation|corp\.?|company|bank|ag|s\.a\.?|co\.)$|有限公司$|株式会社/i;
+    const GENERIC = /^(gmail|yahoo|ymail|hotmail|outlook|live|icloud|me|aol|rediffmail|rediff|qq|163|126|188|sina|sohu|yandex|proton|protonmail|zoho|gmx|mail)$/;
+    const coScore = l => (l.back ? -2 : 0) + (END_RE.test(l.text.trim()) ? 2 : 0) + (!/\p{Lu}/u.test(l.text) && /\p{Ll}/u.test(l.text) ? -3 : 0) + (CO_RE.test(l.text) ? 3 : 0) + (domWord.length > 3 && l.text.toLowerCase().replace(/[^a-z]/g, "").includes(domWord.slice(0, Math.min(6, domWord.length))) ? 2 : 0) + (l.text === l.text.toUpperCase() && /[A-Z]{3}/.test(l.text) && l.text.split(" ").length <= 6 ? 1 : 0) - (TITLE_RE.test(l.text) ? 2 : 0) - (l.text.split(" ").length > 7 ? 2 : 0);
+    const coL = rest.filter(l => !/[\u3040-\u30ff\u3400-\u9fff]/.test(l.text)).sort((a, b) => coScore(b) - coScore(a) || b.h - a.h)[0];
+    if (coL && coScore(coL) >= 2 && !(coL.back && coScore(coL) < 4) && !/^(private|limited|ltd|pvt|inc|company|group|pharma|bank|corporation|corp)\.?$/i.test(coL.text.trim())) {
       let co = coL.text.replace(/\s*·.*$/, ""); used.add(coL.i);
       // a brand word on the line just above: "AURORA" over "FICTION ENERGY"
       const up = rest.find(l => l.i === coL.i - 1 && !used.has(l.i));
-      if (up && up.text.split(/\s+/).length <= 2 && !TITLE_RE.test(up.text) && !/\d/.test(up.text) && /^\p{Lu}/u.test(up.text) && (up.text === up.text.toUpperCase() || up.h >= coL.h * 1.1) && up.text.length > 2 && !isNameish(up.text + " x x x x x")) { co = up.text + " " + co; used.add(up.i); }
+      if (up && !(co.split(/\s+/).length >= 3 && END_RE.test(co.trim())) && up.text.split(/\s+/).length <= 2 && !TITLE_RE.test(up.text) && !/\d/.test(up.text) && /^\p{Lu}/u.test(up.text) && (up.text === up.text.toUpperCase() || up.h >= coL.h * 1.3) && up.text.length > 2 && !isNameish(up.text + " x x x x x")) { co = up.text + " " + co; used.add(up.i); }
       out.company = tidyCase(co);
     }
+    // a logo wordmark like "Sbrightwave" (the logo's mark read as a letter): not a name or title
+    if (domWord.length >= 4) rest.forEach(l => { const t = l.text.toLowerCase().replace(/[^a-z]/g, ""); if (!used.has(l.i) && l.text.split(/\s+/).length <= 2 && t.includes(domWord) && t.length <= domWord.length + 3) { used.add(l.i); if (!out.company) out.company = domWord[0].toUpperCase() + domWord.slice(1); } });
+    if (!out.company && webWord.length >= 4 && !GENERIC.test(webWord)) { const hitL = L.find(l => !/@|www\.|\.\w{2,3}\b/.test(l.text) && new RegExp("\\b" + webWord + "\\b", "i").test(l.text)); if (hitL) { const w = hitL.text.match(new RegExp("\\b" + webWord + "\\b", "i"))[0]; out.company = w === w.toUpperCase() ? w[0] + w.slice(1).toLowerCase() : w[0].toUpperCase() + w.slice(1); } }
+    // no company line printed (it's in the logo): use the email's own domain, unless it's a free mail service
+    if (!out.company && domWord.length >= 3 && !GENERIC.test(domWord) && out.emails.length) out.company = domWord.length <= 3 ? domWord.toUpperCase() : domWord[0].toUpperCase() + domWord.slice(1);
     if (out.company && domWord.length > 5) { // "Fiction Energy" with auroraenergy.com: the brand word in a logo wasn't read
       const words = out.company.toLowerCase().replace(/[^a-z ]/g, "").split(/\s+/).filter(w => w.length >= 4);
       if (!words.some(w => domWord.startsWith(w.slice(0, 5)))) for (const w of words) { const p = domWord.indexOf(w.slice(0, Math.min(w.length, 7))); if (p >= 3) { out.company = domWord.slice(0, p)[0].toUpperCase() + domWord.slice(1, p) + " " + out.company; break; } }
     }
     out.emails = out.emails.map(e => repairEmail(e, out.company, out.name));
     // title
-    const tiL = rest.find(l => !used.has(l.i) && TITLE_RE.test(l.text) && l.text.split(" ").length <= 9);
-    if (tiL) { const parts = tiL.text.split(/\s+[·/]\s+/); out.title = (parts.find(p => /[a-z]/i.test(p) && TITLE_RE.test(p) && /\b(head|manager|director|officer|sales|ceo|partner|engineer|owner|founder|president|analyst|lead)\b/i.test(p)) || parts[parts.length - 1]).trim(); used.add(tiL.i); }
-    // name: largest name-like line
     const isCity = t => CITIES.some(c => c.toLowerCase() === t.toLowerCase().replace(/,.*$/, "").trim());
-    const cand = rest.filter(l => !used.has(l.i) && isNameish(l.text) && /\p{L}{2}/u.test(l.text) && !isCity(l.text));
-    const nameL = cand.sort((a, b) => b.h - a.h || a.i - b.i)[0];
+    const tiL = rest.find(l => !used.has(l.i) && TITLE_RE.test(l.text) && l.text.split(" ").length <= 9);
+    if (tiL) {
+      const parts = tiL.text.split(/\s+[·/]\s+/); out.title = (parts.find(p => /[a-z]/i.test(p) && TITLE_RE.test(p) && /\b(head|manager|director|officer|sales|ceo|partner|engineer|owner|founder|president|analyst|lead)\b/i.test(p)) || parts[parts.length - 1]).trim(); used.add(tiL.i);
+      // "Director & Global Segment Executive" / "Local Corporates & …" / "Transaction Banking"
+      const ix = rest.findIndex(l => l.i === tiL.i); let more = 0;
+      for (let k = ix + 1; k < rest.length && more < 3; k++) {
+        const l = rest[k]; if (used.has(l.i) || l.back) break;
+        if (/\d|@|www\./i.test(l.text) || Math.abs(l.h - tiL.h) > tiL.h * 0.25 || !/^\p{Lu}/u.test(l.text) || l.text.split(/\s+/).length > 8) break;
+        if (END_RE.test(l.text.trim()) || (coL && l.i === coL.i)) break;
+        if (!(TITLE_RE.test(l.text) || /&/.test(l.text) || /^(\p{Lu}[\p{Ll}]+\s?){2,3}$/u.test(l.text))) break;
+        if (isCity(l.text) || CITIES.some(c => new RegExp("(^|\\s)" + c + "($|[\\s,])", "i").test(l.text))) break;
+        out.title += ", " + l.text; used.add(l.i); more++;
+      }
+    }
+    // degrees under the name ("Ph.D, MBA, MS (Biotech)") go with the title
+    const deg = rest.find(l => !used.has(l.i) && /\b(ph\.?\s?d|mba|m\.?s\b|m\.?sc|b\.?tech|m\.?tech|mbbs|m\.?d\b|b\.?e\b|llb|b\.?com|m\.?com|fca|cpa)\b/i.test(l.text) && l.text.split(/[,\s]+/).length <= 8 && !/@|\d{4}/.test(l.text));
+    if (deg) { used.add(deg.i); out.degrees = deg.text; }
+    // name: largest name-like line
+    const STOP = /\b(our|portfolio|companies|company|here|for|good|passion|life|the|and|of|invest|impact|exit|welcome|thank|you|powered|by|with|your|best|quality|since|group|services|solutions|india|world|global)\b/i;
+    const locals = out.emails.map(e => e.split("@")[0].toLowerCase());
+    const mail = t => { const w = t.toLowerCase().normalize("NFKD").replace(/[^a-z ]/g, " ").split(/\s+/).filter(x => x.length >= 3); if (!w.length || !locals.length) return 0; return w.filter(x => locals.some(lc => lc.includes(x.slice(0, Math.min(5, x.length))))).length / w.length; };
+    const tiIdx = tiL ? tiL.i : -9;
+    const maxH = Math.max(1, ...rest.map(l => l.h));
+    const cand = rest.filter(l => !used.has(l.i) && !l.back && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(l.text) && (l.text.split(/\s+/).length >= 2 || (l.text.length >= 4 && l.h >= maxH * 0.9 && (l.conf || 90) >= 88) || mail(l.text) > 0) && isNameish(l.text) && /\p{L}{2}/u.test(l.text) && !isCity(l.text) && !STOP.test(l.text) && !(out.company && l.text.toLowerCase() === out.company.toLowerCase()));
+    const nScore = l => l.h / maxH * 3 + mail(l.text) * 6 + (Math.abs(l.i - tiIdx) === 1 ? 2 : 0) + (l.text.split(/\s+/).length >= 2 && l.text.split(/\s+/).length <= 4 ? 1.5 : 0) + ((l.conf || 90) - 75) / 25 - (l.text.split(/\s+/).length === 1 ? 1 : 0);
+    const personish = !!(tiL || out.phones.length || out.emails.length || deg);
+    const nameL = cand.filter(l => personish || ((l.conf || 90) >= 90 && l.text.replace(PREFIX_RE, "").split(/\s+/).length >= 2 && l.text.replace(PREFIX_RE, "").split(/\s+/).every(w => w.replace(/[^\p{L}]/gu, "").length >= 3) || PREFIX_RE.test(l.text) && l.text.replace(PREFIX_RE, "").replace(/[^\p{L}]/gu, "").length >= 4)).sort((a, b) => nScore(b) - nScore(a) || a.i - b.i)[0];
     if (nameL) {
+      // a name printed over two lines: "ANNA" / "SOKOLOVA"
+      if (nameL.text.split(/\s+/).length === 1) {
+        const nb = [nameL.i + 1, nameL.i - 1].map(i => rest.find(l => l.i === i)).find(l => l && !used.has(l.i) && !l.back && l.text.split(/\s+/).length === 1 && /^\p{Lu}[\p{L}'’-]{2,}$/u.test(l.text) && Math.abs(l.h - nameL.h) <= nameL.h * 0.2 && !TITLE_RE.test(l.text) && !CO_RE.test(l.text) && !isCity(l.text) && !STOP.test(l.text));
+        if (nb) { nameL.text = nb.i < nameL.i ? nb.text + " " + nameL.text : nameL.text + " " + nb.text; used.add(nb.i); }
+      }
       let n = nameL.text.replace(HONOR_RE, "");
       const pm = n.match(PREFIX_RE); if (pm) { out.prefix = pm[1].replace(/\.?$/, ".").replace("..", "."); n = n.slice(pm[0].length); }
       out.name = tidyCase(n.replace(/\s*·.*$/, "")).replace(/(^|\s)l(?=[aeiouy][a-z])/g, "$1I"); used.add(nameL.i);
     }
-    if (!out.company) { const big = rest.filter(l => !used.has(l.i) && !TITLE_RE.test(l.text) && !/\d{3}/.test(l.text)).sort((a, b) => b.h - a.h)[0]; if (big && big.text.split(" ").length <= 6) { out.company = tidyCase(big.text); used.add(big.i); } }
+    // the email often spells the name: "asha.verma@" fixes "Ashaverma", "Asha Varma", "Asha" or "Asha Verma Che"
+    for (const lc of locals) {
+      const parts = lc.split(/[._-]+/).filter(x => /^[a-z]{2,}$/.test(x)); if (parts.length < 2 || parts.length > 4) continue;
+      const T = x => x[0].toUpperCase() + x.slice(1);
+      const full = parts.map(T).join(" ");
+      const nm = out.name.toLowerCase(), flat = nm.replace(/[^a-z]/g, "");
+      const toks = nm.split(/\s+/).filter(Boolean);
+      const near = (a, b) => a === b || (a.length >= 4 && edit(a, b) === 1);
+      if (flat === parts.join("")) { out.name = full; break; }
+      if (toks.length && toks.every((t, i) => parts[i] && near(t, parts[i])) && toks.length <= parts.length && (toks.length === parts.length || toks.length === 1)) { out.name = toks.length === 1 ? full : parts.slice(0, toks.length).map(T).join(" "); break; }
+      const hit = toks.map(t => parts.findIndex(p => near(t, p)));
+      if (hit.filter(x => x >= 0).length >= 2) { const kept = toks.map((t, i) => hit[i] >= 0 ? T(parts[hit[i]]) : null).filter(Boolean); out.name = kept.join(" "); break; }
+      if (!out.name) { const ln = L.find(l => l.text.toLowerCase().replace(/[^a-z]/g, "") === parts.join("")); if (ln) { out.name = full; break; } }
+      if (!out.name && parts.length >= 2 && parts.every(x => x.length >= 3) && !parts.some(x => /^(sales|info|contact|india|admin|support|office|hr|accounts|account|marketing|enquiry|enquiries|team|export|exports|import|purchase|mail|service|services|career|careers|hello|director|manager|ceo)$/.test(x))) { out.name = full; out.nameFromEmail = true; break; }
+    }
+    if (!out.company) { const big = rest.filter(l => !used.has(l.i) && !l.back && (l.conf || 90) >= 80 && !PREFIX_RE.test(l.text) && !TITLE_RE.test(l.text) && !/\d{3}/.test(l.text)).sort((a, b) => b.h - a.h)[0]; if (big && big.text.split(" ").length <= 6) { out.company = tidyCase(big.text); used.add(big.i); } }
     // city and address
     const left = rest.filter(l => !used.has(l.i));
     const CBYLEN = CITIES.slice().sort((a, b) => b.length - a.length);
@@ -499,8 +584,42 @@ var BC = (function () {
     }
     const nat = L.map((l, i) => Object.assign({ i }, l)).filter(l => /[\u0900-\u0dff\u0600-\u06ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(l.text) && l.text.split(/\s+/).length <= 5 && !CO_RE.test(l.text) && !Object.keys(CITY_NATIVE).some(k => l.text.includes(k))).sort((a, b) => b.h - a.h)[0];
     out.nameNative = nat ? nat.text : "";
-    const addr = left.filter(l => /\d/.test(l.text) && /[a-z]{3}/i.test(l.text) || (out.city && l.text.includes(out.city) && l.text.split(" ").length > 1));
-    if (addr.length) out.address = addr.map(l => l.text).join(", ");
+    const CYR = /[\u0400-\u04ff]/;
+    if (CYR.test(all)) {
+      const RU_TITLE = [["генеральный директор", "General Director"], ["исполнительный директор", "Executive Director"], ["коммерческий директор", "Commercial Director"], ["финансовый директор", "Finance Director"], ["президент", "President"], ["вице-президент", "Vice President"], ["директор", "Director"], ["менеджер по закупкам", "Procurement Manager"], ["менеджер по продажам", "Sales Manager"], ["менеджер", "Manager"], ["руководитель", "Head"], ["начальник", "Head"], ["заместитель", "Deputy"], ["инженер", "Engineer"], ["специалист", "Specialist"]];
+      const tl = L.find(l => CYR.test(l.text) && RU_TITLE.some(([k]) => l.text.toLowerCase().includes(k)) && l.text.split(/\s+/).length <= 6);
+      if (tl) { out.titleNative = tl.text; if (!out.title || !/\p{Script=Latin}/u.test(out.title)) out.title = RU_TITLE.find(([k]) => tl.text.toLowerCase().includes(k))[1]; }
+      const coN = L.find(l => CYR.test(l.text) && /(ООО|ОАО|ЗАО|ПАО|АО|ФГУП|компани|завод|фарм)/i.test(l.text)); if (coN) out.companyNative = coN.text;
+      const adN = L.filter(l => CYR.test(l.text) && /\d/.test(l.text) && /(г\.|ул\.|проезд|проспект|пр-т|этаж|д\.|башня|офис)/i.test(l.text)); if (adN.length) out.addressNative = adN.map(l => l.text).join(", ");
+      const nm = L.map((l, i) => Object.assign({ i }, l)).filter(l => CYR.test(l.text) && /^[А-ЯЁ][а-яё-]+(\s[А-ЯЁ][а-яё-]+){0,3}$/.test(l.text) && !RU_TITLE.some(([k]) => l.text.toLowerCase().includes(k)) && !/компани|завод|фарм|Москва/i.test(l.text));
+      if (nm.length) {
+        const big = nm.sort((a, b) => b.h - a.h || a.i - b.i)[0];
+        const parts = [big]; for (const d of [-1, 1]) { const nb = nm.find(l => l.i === big.i + d && Math.abs(l.h - big.h) <= big.h * 0.2); if (nb) parts.push(nb); }
+        out.nameNative = parts.sort((a, b) => a.i - b.i).map(l => l.text).join(" ");
+        const T = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya" };
+        const tr = t => t.split("").map(ch => { const lo = ch.toLowerCase(), v = T[lo]; if (v === undefined) return ch; return ch === lo ? v : v.charAt(0).toUpperCase() + v.slice(1); }).join("");
+        if (!out.name || CYR.test(out.name)) out.name = tr(out.nameNative);
+      }
+      if (out.addressNative) out.address = out.addressNative;
+    }
+    const cjk = L.filter(l => /[\u3400-\u9fff]/.test(l.text));
+    if (cjk.length) {
+      const coN = cjk.find(l => /公司|集团|株式会社|有限|工厂|厂$/.test(l.text)); if (coN) out.companyNative = coN.text.replace(/\s+/g, "");
+      const tiN = L.find(l => /[\u3040-\u30ff\u3400-\u9fff]/.test(l.text) && /经理|总监|主任|主管|董事|总裁|工程师|部长|代表|专员|助理|课长|社長|部長|ダイレクター|マネージャー|取締役|課長/.test(l.text)); if (tiN) { out.titleNative = tiN.text.replace(/^.*?(?=\S*(?:经理|总监|主任|主管|董事|总裁|工程师|部长|代表|专员|助理))/, "").trim() || tiN.text; }
+      const adN = cjk.find(l => /地\s*址|[省市]\s*\S+\s*[路街道]/.test(l.text)); if (adN) out.addressNative = adN.text.replace(/^地\s*址\s*[:：]?\s*/, "").replace(/\s+(?=[\u3400-\u9fff(（])|(?<=[\u3400-\u9fff])\s+/g, "");
+      const nmN = cjk.filter(l => { const t = l.text.replace(/\s+/g, ""); return t.length >= 2 && t.length <= 5 && /^[\u3400-\u9fff]+$/.test(t) && !/公司|会社|部|经理|总监|主任|省|市|区|路|电话|手机|传真|地址|法人|使用|健康/.test(t); }).sort((a, b) => b.h - a.h)[0];
+      if (nmN) out.nameNative = nmN.text.replace(/\s+/g, "");
+      if (out.nameNative && !out.name) out.name = out.nameNative;
+      const TT = [["シニアダイレクター", "Senior Director"], ["ダイレクター", "Director"], ["代表取締役", "Representative Director"], ["取締役", "Director"], ["事業部長", "General Manager"], ["部長", "Department Manager"], ["課長", "Section Manager"], ["社長", "President"], ["マネージャー", "Manager"], ["総経理", "General Manager"], ["总经理", "General Manager"], ["副总经理", "Deputy General Manager"], ["销售经理", "Sales Manager"], ["业务经理", "Business Manager"], ["市场经理", "Marketing Manager"], ["经理", "Manager"], ["总监", "Director"], ["董事长", "Chairman"], ["总裁", "President"], ["工程师", "Engineer"], ["主管", "Supervisor"], ["助理", "Assistant"], ["代表", "Representative"]];
+      if (out.titleNative && !out.title) { const hit = TT.find(([k]) => out.titleNative.includes(k)); if (hit) out.title = hit[1]; }
+      if (!out.address && out.addressNative) out.address = out.addressNative;
+    }
+    const addr = left.filter(l => !/[\u3400-\u9fff]/.test(l.text) && !/subsidiary|division of|member of|a unit of|group company|powered by|since \d{4}|iso \d{4}/i.test(l.text) && !/^\(?\d{6}\)?$/.test(l.text)).filter(l => /\d/.test(l.text) && /[a-z]{3}/i.test(l.text) || (out.city && l.text.includes(out.city) && l.text.split(" ").length > 1));
+    if (addr.length) out.address = addr.map(l => l.text.replace(/\s+(tel|mobile|fax|ph|phone)$/i, "")).join(", ");
+    if (out.degrees) out.title = out.title ? out.title + " (" + out.degrees + ")" : out.degrees;
+    out.title = tidyCase(out.title);
+    out.company = out.company.replace(/[«»“”"]/g, "").replace(/\s+/g, " ").trim();
+    out.phones.forEach(p => delete p.explicit);
     return out;
   }
   function edit(a, b) { const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9; let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const q = [i]; for (let j = 1; j <= n; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[n]; }

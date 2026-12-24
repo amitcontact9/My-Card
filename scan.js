@@ -159,6 +159,166 @@ var SCAN = (function () {
   }
 
   // Homography from the unit-square-ish target rect to the source quad, then bilinear sampling.
+
+  // ---------- line-based card finder (straight edges, like a document scanner) ----------
+  // Works where the card and table are close in colour, because it looks for four straight edges
+  // that meet as a card-shaped box, not for a colour blob.
+  function findCard(img, opts) {
+    opts = opts || {};
+    const S = small(img, opts.work || 480), { rgb, w, h } = S, N = w * h;
+    // soften the paper grain and sensor noise
+    const blur = (src, ch) => { const a = new Float32Array(N), b = new Float32Array(N);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let d = -2; d <= 2; d++) { const xx = x + d; if (xx >= 0 && xx < w) { s += src[(y * w + xx) * ch.n + ch.o]; n++; } } a[y * w + x] = s / n; }
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let d = -2; d <= 2; d++) { const yy = y + d; if (yy >= 0 && yy < h) { s += a[yy * w + x]; n++; } } b[y * w + x] = s / n; }
+      return b; };
+    const C = [0, 1, 2].map(o => blur(rgb, { n: 3, o }));
+    // colour gradient: the strongest of the three channels
+    const mag = new Float32Array(N), gx = new Float32Array(N), gy = new Float32Array(N);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x; let best = 0, bx = 0, by = 0;
+      for (const c of C) {
+        const dx = (c[i - w + 1] + 2 * c[i + 1] + c[i + w + 1]) - (c[i - w - 1] + 2 * c[i - 1] + c[i + w - 1]);
+        const dy = (c[i + w - 1] + 2 * c[i + w] + c[i + w + 1]) - (c[i - w - 1] + 2 * c[i - w] + c[i - w + 1]);
+        const m = dx * dx + dy * dy; if (m > best) { best = m; bx = dx; by = dy; }
+      }
+      mag[i] = Math.sqrt(best); gx[i] = bx; gy[i] = by;
+    }
+    // thin to one-pixel ridges
+    const edge = new Float32Array(N); const vals = [];
+    for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x, m = mag[i]; if (m < 8) continue;
+      const a = Math.atan2(gy[i], gx[i]); const dx = Math.round(Math.cos(a)), dy = Math.round(Math.sin(a));
+      if (m >= mag[i + dy * w + dx] && m > mag[i - dy * w - dx]) { edge[i] = m; vals.push(m); }
+    }
+    if (vals.length < 50) return null;
+    // threshold from the noise level, so a faint white-on-white edge still counts
+    const all = []; for (let i = 0; i < N; i += 7) all.push(mag[i]); all.sort((p, q) => p - q);
+    const noise = all[Math.floor(all.length * 0.5)] || 1;
+    const th = Math.max(5, noise * 3, opts.th || 0);
+    // straight lines: Hough vote, weighted by edge strength
+    const NT = 180, diag = Math.ceil(Math.hypot(w, h)), NR = diag * 2 + 1;
+    const cosT = new Float32Array(NT), sinT = new Float32Array(NT);
+    for (let t = 0; t < NT; t++) { cosT[t] = Math.cos(t * Math.PI / NT); sinT[t] = Math.sin(t * Math.PI / NT); }
+    const acc = new Float32Array(NT * NR);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const m = edge[y * w + x]; if (m < th) continue;
+      // vote only near the direction the edge faces
+      const a = Math.atan2(gy[y * w + x], gx[y * w + x]); let t0 = Math.round(((a % Math.PI) + Math.PI) % Math.PI / Math.PI * NT);
+      for (let d = -6; d <= 6; d++) { const t = ((t0 + d) % NT + NT) % NT; const r = Math.round(x * cosT[t] + y * sinT[t]) + diag; acc[t * NR + r] += 1; }
+    }
+    const lines = [];
+    const cells = []; for (let i = 0; i < acc.length; i++) if (acc[i] > 0) cells.push(i);
+    cells.sort((p, q) => acc[q] - acc[p]);
+    const minVote = Math.min(w, h) * (opts.loose ? 0.07 : 0.12);
+    for (const i of cells) {
+      if (acc[i] < minVote || lines.length >= 40) break;
+      const t = Math.floor(i / NR), r = i % NR - diag;
+      if (lines.some(L => { let dt = Math.abs(L.t - t); dt = Math.min(dt, NT - dt); const rr = dt === Math.abs(L.t - t) ? r : -r; return dt < 5 && Math.abs(L.r - rr) < Math.max(6, Math.min(w, h) * 0.03); })) continue;
+      lines.push({ t, r, c: cosT[t], s: sinT[t], v: acc[i] });
+    }
+    // the photo's own borders, for a card that runs off one side of the picture
+    if (opts.borders) for (const [t, r] of [[0, 1], [0, w - 2], [90, 1], [90, h - 2]]) lines.push({ t, r, c: cosT[t], s: sinT[t], v: 0, border: true });
+    if (lines.length < 4) return null;
+    const meet = (A, B) => { const d = A.c * B.s - A.s * B.c; if (Math.abs(d) < 1e-6) return null; return [(A.r * B.s - B.r * A.s) / d, (A.c * B.r - B.c * A.r) / d]; };
+    // how much of a side really is an edge
+    const onBorder = (p, q) => (Math.abs(p[0] - q[0]) < 3 && (p[0] < 3 || p[0] > w - 4)) || (Math.abs(p[1] - q[1]) < 3 && (p[1] < 3 || p[1] > h - 4));
+    const support = (p, q) => {
+      if (opts.borders && onBorder(p, q)) return 0.6;
+      const L = Math.hypot(q[0] - p[0], q[1] - p[1]); const n = Math.max(12, Math.min(80, Math.round(L / 3)));
+      const nx = -(q[1] - p[1]) / L, ny = (q[0] - p[0]) / L; let hit = 0, tot = 0;
+      for (let k = 2; k < n - 2; k++) {
+        const x = p[0] + (q[0] - p[0]) * k / n, y = p[1] + (q[1] - p[1]) * k / n; tot++;
+        if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+        let ok = 0;
+        for (let o = -2; o <= 2 && !ok; o++) { const xx = Math.round(x + nx * o), yy = Math.round(y + ny * o); const j = yy * w + xx; if (xx >= 0 && yy >= 0 && xx < w && yy < h && edge[j] >= th) { const ga = Math.abs(gx[j] * nx + gy[j] * ny) / (Math.hypot(gx[j], gy[j]) || 1); if (ga > 0.8) ok = 1; } }
+        hit += ok;
+      }
+      return tot ? hit / tot : 0;
+    };
+    const angDiff = (A, B) => { let d = Math.abs(A.t - B.t); return Math.min(d, NT - d); };
+    const pairs = [];
+    for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+      const A = lines[i], B = lines[j]; if (angDiff(A, B) > 22) continue;
+      pairs.push([A, B]);
+    }
+    let best = null; const imgA = w * h;
+    for (let a = 0; a < pairs.length; a++) for (let b = a + 1; b < pairs.length; b++) {
+      const [A1, A2] = pairs[a], [B1, B2] = pairs[b];
+      if ([A1, A2, B1, B2].filter(l => l.border).length > 1) continue;
+      const x = angDiff(A1, B1); if (x < 55) continue;
+      const P = [meet(A1, B1), meet(B1, A2), meet(A2, B2), meet(B2, A1)];
+      if (P.some(p => !p || p[0] < -w * 0.04 || p[1] < -h * 0.04 || p[0] > w * 1.04 || p[1] > h * 1.04)) continue;
+      const q = order(P); const ar = area(q);
+      if (ar < imgA * 0.06 || ar > imgA * 0.985) continue;
+      // convex and card-shaped
+      let convex = true; for (let k = 0; k < 4; k++) { const o = q[k], p1 = q[(k + 1) % 4], p2 = q[(k + 2) % 4]; if ((p1[0] - o[0]) * (p2[1] - o[1]) - (p1[1] - o[1]) * (p2[0] - o[0]) <= 0) convex = false; }
+      if (!convex) continue;
+      const side = k => Math.hypot(q[(k + 1) % 4][0] - q[k][0], q[(k + 1) % 4][1] - q[k][1]);
+      const s0 = side(0), s1 = side(1), s2 = side(2), s3 = side(3);
+      if (Math.min(s0, s2) / Math.max(s0, s2) < 0.55 || Math.min(s1, s3) / Math.max(s1, s3) < 0.55) continue;
+      const long = Math.max(s0 + s2, s1 + s3) / 2, short = Math.min(s0 + s2, s1 + s3) / 2, ratio = long / short;
+      if (ratio < 1.15 || ratio > 2.4) continue;
+      const sup = [0, 1, 2, 3].map(k => support(q[k], q[(k + 1) % 4]));
+      const mn = Math.min(...sup), mean = sup.reduce((s, v) => s + v, 0) / 4;
+      if (mn < 0.3) continue;
+      const shape = 1 - Math.min(1, Math.abs(ratio - 1.7) / 1.2) * 0.25;
+      const score = (mn * 0.5 + mean * 0.5) * (ar / imgA) * shape;
+      if (!best || score > best.score) best = { q, score, sup, ratio, frac: ar / imgA };
+    }
+    if (best) { // the rest of the photo should be table, not more print: otherwise this is only part of the card
+      const q = best.q, inside = (x, y) => { for (let k = 0; k < 4; k++) { const a = q[k], b2 = q[(k + 1) % 4]; if ((b2[0] - a[0]) * (y - a[1]) - (b2[1] - a[1]) * (x - a[0]) < 0) return false; } return true; };
+      let ie = 0, ia = 0, oe = 0, oa = 0;
+      for (let y = 3; y < h - 3; y += 2) for (let x = 3; x < w - 3; x += 2) { const e = edge[y * w + x] >= th * 2 ? 1 : 0; if (inside(x, y)) { ia++; ie += e; } else { oa++; oe += e; } }
+      best.inD = ie / Math.max(1, ia); best.outD = oe / Math.max(1, oa);
+      if (best.frac < 0.5 && best.outD > best.inD * 0.6 && best.inD > 0) best = null;
+    }
+    if (!best) return opts.borders || opts.noBorders ? null : findCard(img, Object.assign({}, opts, { borders: true }));
+    const k = S.k;
+    return { inD: best.inD, outD: best.outD, quad: best.q.map(p => [Math.min(img.width - 1, Math.max(0, p[0] / k)), Math.min(img.height - 1, Math.max(0, p[1] / k))]), score: best.score, support: best.sup, ratio: best.ratio, frac: best.frac };
+  }
+
+  // Several cards in one photo: find one, paint it out with the table's colour, look again.
+  function findCards(img, max, opts) {
+    max = max || 8;
+    const w = img.width, h = img.height, data = new Uint8ClampedArray(img.data), work = { data, width: w, height: h };
+    const out = [];
+    const sub = (x0, y0, x1, y1) => { x0 = Math.max(0, Math.round(x0)); y0 = Math.max(0, Math.round(y0)); x1 = Math.min(w, Math.round(x1)); y1 = Math.min(h, Math.round(y1)); const ww = x1 - x0, hh = y1 - y0; if (ww < w * 0.2 || hh < h * 0.2) return null; const d = new Uint8ClampedArray(ww * hh * 4); for (let y = 0; y < hh; y++) d.set(data.subarray(((y + y0) * w + x0) * 4, ((y + y0) * w + x1) * 4), y * ww * 4); return { img: { data: d, width: ww, height: hh }, x0, y0 }; };
+    const look = () => {
+      let f = findCard(work, { loose: true });
+      if (f || !out.length) return f;
+      // nothing in the whole photo: look beside the cards already found, where a card may run off the photo's edge
+      const xs = out.flatMap(o => o.quad.map(p => p[0])), ys = out.flatMap(o => o.quad.map(p => p[1]));
+      const [ax, bx, ay, by] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      let best = null;
+      for (const r of [sub(0, 0, ax, h), sub(bx, 0, w, h), sub(0, 0, w, ay), sub(0, by, w, h)]) {
+        if (!r) continue; const g = findCard(r.img, { loose: true }); if (!g) continue;
+        g.quad = g.quad.map(p => [p[0] + r.x0, p[1] + r.y0]); g.frac = g.frac * r.img.width * r.img.height / (w * h);
+        if (!best || g.score > best.score) best = g;
+      }
+      return best;
+    };
+    for (let n = 0; n < max; n++) {
+      const f = look();
+      if (opts && opts.debug) opts.debug(n, f);
+      if (!f || f.frac < 0.025) break;
+      if (out.some(o => sameQuad(o.quad, f.quad, w, h))) break;
+      // a later find must be its own card: not over an earlier one, and of a similar size
+      const cen = f.quad.reduce((s2, p) => [s2[0] + p[0] / 4, s2[1] + p[1] / 4], [0, 0]);
+      const inQ = (Q, x, y) => { for (let j = 0; j < 4; j++) { const a2 = Q[j], b2 = Q[(j + 1) % 4]; if ((b2[0] - a2[0]) * (y - a2[1]) - (b2[1] - a2[1]) * (x - a2[0]) < 0) return false; } return true; };
+      if (out.length && (out.some(o => inQ(f.quad, ...o.quad.reduce((s2, p) => [s2[0] + p[0] / 4, s2[1] + p[1] / 4], [0, 0])) || inQ(o.quad, cen[0], cen[1])) || f.frac > out[0].frac * 3 || f.frac < out[0].frac / 3)) break;
+      out.push(f);
+      // table colour: around the card's corners, just outside
+      const c = f.quad.reduce((s2, p) => [s2[0] + p[0] / 4, s2[1] + p[1] / 4], [0, 0]);
+      const col = [0, 0, 0]; let k = 0;
+      for (const p of f.quad) { const x = Math.round(Math.min(w - 1, Math.max(0, p[0] + (p[0] - c[0]) * 0.08))), y = Math.round(Math.min(h - 1, Math.max(0, p[1] + (p[1] - c[1]) * 0.08))); const o = (y * w + x) * 4; col[0] += data[o]; col[1] += data[o + 1]; col[2] += data[o + 2]; k++; }
+      for (let i = 0; i < 3; i++) col[i] /= k;
+      const q = f.quad.map(p => [c[0] + (p[0] - c[0]) * 1.06, c[1] + (p[1] - c[1]) * 1.06]);
+      const xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+      const inside = (x, y) => { for (let j = 0; j < 4; j++) { const a2 = q[j], b2 = q[(j + 1) % 4]; if ((b2[0] - a2[0]) * (y - a2[1]) - (b2[1] - a2[1]) * (x - a2[0]) < 0) return false; } return true; };
+      for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(h, Math.ceil(Math.max(...ys))); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x < Math.min(w, Math.ceil(Math.max(...xs))); x++) if (inside(x, y)) { const o = (y * w + x) * 4; data[o] = col[0]; data[o + 1] = col[1]; data[o + 2] = col[2]; }
+    }
+    return out.sort((a2, b2) => (a2.quad[0][1] + a2.quad[0][0] * 0.001) - (b2.quad[0][1] + b2.quad[0][0] * 0.001)).sort((a2, b2) => Math.abs(a2.quad[0][1] - b2.quad[0][1]) < h * 0.15 ? a2.quad[0][0] - b2.quad[0][0] : 0);
+  }
   function solve(A, b) { // gaussian elimination, 8x8
     const n = b.length; A = A.map((r, i) => r.concat([b[i]]));
     for (let c = 0; c < n; c++) {
@@ -262,6 +422,6 @@ var SCAN = (function () {
     }
     return { data: out, width: w2, height: h2 };
   }
-  return { frameDiff, sameQuad, detect, warp, outSize, inset, order, homography, enhance, rotate };
+  return { frameDiff, sameQuad, detect, findCard, findCards, warp, outSize, inset, order, homography, enhance, rotate };
 })();
 if (typeof module !== "undefined") module.exports = SCAN;

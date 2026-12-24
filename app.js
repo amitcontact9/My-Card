@@ -704,8 +704,9 @@ const quality = () => QUALITY[LS.get("quality", "standard")] || QUALITY.standard
 async function loadPixels(file, max) {
   max = max || 2400;
   let src;
-  try { src = await createImageBitmap(file); }
-  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  try { src = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch { try { src = await createImageBitmap(file); } catch {
+ src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); } }
   const k = Math.min(1, max / Math.max(src.width, src.height));
   const cv = document.createElement("canvas"); cv.width = Math.round(src.width * k); cv.height = Math.round(src.height * k);
   const g = cv.getContext("2d"); g.drawImage(src, 0, 0, cv.width, cv.height);
@@ -747,14 +748,19 @@ async function renderPhoto(photo) {
   const Q = quality();
   photo.keep = await blobOf(cropCanvas(photo, Q.max), Q.q);
   photo.ai = Q.max >= 1400 && Q.max <= 1600 ? photo.keep : await blobOf(cropCanvas(photo, 1600), 0.85);
+  if (photo.ai) PHOTO_OF.set(photo.ai, photo);
   return photo;
 }
 // Read a photo and find the card's edges. all = every card found.
+const PHOTO_OF = new WeakMap(), READ_DONE = new WeakMap();
 async function prepPhoto(file) {
   const src = await loadPixels(file);
   let all = [];
-  try { if (window.SCAN && src.img) all = SCAN.detect(src.img); } catch {}
-  const photo = { src, quad: all[0] ? SCAN.inset(all[0].quad, 0.02) : null, found: !!all[0], all };
+  let one = null;
+  try { if (window.SCAN && src.img) one = SCAN.findCard(src.img); } catch {}
+  try { if (window.SCAN && src.img && !one) all = SCAN.detect(src.img); } catch {}
+  const q = one ? SCAN.inset(one.quad, 0.008) : all[0] ? SCAN.inset(all[0].quad, 0.02) : null;
+  const photo = { src, quad: q, found: !!q, all: one ? [{ quad: one.quad }] : all };
   await renderPhoto(photo);
   return photo;
 }
@@ -794,6 +800,8 @@ function fromAi(j, base) {
   c.lang = (Array.isArray(j.languages) ? j.languages.map(s).filter(Boolean) : []).join(", ");
   c.original = s(j.original_text); c.translation = s(j.translation);
   c.confidence = s(j.confidence);
+  if (j.blurry) c.blurry = true; else delete c.blurry;
+  if (j.langTip) c.langTip = j.langTip; else delete c.langTip;
   return c;
 }
 function ev() { return LS.get("event", { on: false, name: "", place: "" }); }
@@ -843,50 +851,65 @@ async function getWorker(lang) {
   ocrWorker[lang] = T.createWorker(lang, 1, { workerPath: OCR_BASE + "tesseract.js@5.1.1/dist/worker.min.js", corePath: OCR_BASE + "tesseract.js-core@5.1.1", langPath: OCR_BASE + "@tesseract.js-data/" + lang + "/4.0.0_best_int" });
   return ocrWorker[lang];
 }
-async function turnBlob(blob, deg) {
-  if (!deg) return blob;
-  const bm = await createImageBitmap(blob);
-  const cv = document.createElement("canvas"); const side = deg % 180 !== 0;
-  cv.width = side ? bm.height : bm.width; cv.height = side ? bm.width : bm.height;
-  const g = cv.getContext("2d"); g.translate(cv.width / 2, cv.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(bm, -bm.width / 2, -bm.height / 2);
-  return blobOf(cv, 0.9);
+// The straightened card at full detail, turned as the photo is shown.
+async function pixelsFor(blob) {
+  const ph = PHOTO_OF.get(blob);
+  let img = null;
+  if (ph && ph.src && ph.src.img) {
+    img = ph.src.img;
+    if (ph.quad) { const sz = SCAN.outSize(ph.quad, 2400); img = SCAN.warp(ph.src.img, ph.quad, sz.w, sz.h); }
+  } else { const s = await loadPixels(blob, 2400); img = s.img; }
+  if (img && ph && ph.rot) img = SCAN.rotate(img, ph.rot);
+  return img;
 }
-const linesOf = r => (r.data.lines || []).map(l => ({ text: l.text.trim(), h: l.bbox.y1 - l.bbox.y0, y: l.bbox.y0 }));
-async function readOne(blob) {
-  const w = await getWorker("eng");
-  let best = null;
-  for (const deg of [0, 180, 90, 270]) {
-    const r = await w.recognize(await turnBlob(blob, deg));
-    const words = (r.data.words || []).filter(x => x.confidence > 50 && /[\p{L}\p{N}]{2}/u.test(x.text)).length;
-    const score = r.data.confidence * Math.min(1, words / 8);
-    if (!best || score > best.score) best = { deg, r, score, img: null };
-    if (deg === 0 && r.data.confidence >= 70 && words >= 6) break;
-    if (deg === 180 && best.deg === 0 && best.r.data.confidence >= 60) break;
-  }
-  let lines = linesOf(best.r);
-  // other scripts the person picked: read the upright photo again with each and keep their non-Latin lines
-  const extra = ocrLangs().filter(l => l !== "eng");
-  if (extra.length) {
-    const up = await turnBlob(blob, best.deg);
-    for (const l of extra) {
-      try { const r2 = await (await getWorker(l)).recognize(up); linesOf(r2).filter(x => /[^\u0000-\u024f\s\d.,:;()+@&'"\/-]/.test(x.text)).forEach(x => lines.push(x)); } catch {}
-    }
-    lines.sort((a, b) => a.y - b.y);
-  }
-  return { deg: best.deg, conf: best.r.data.confidence, lines };
+async function ocrRecognize(img, o) {
+  const w = await getWorker(o.lang);
+  await w.setParameters({ tessedit_pageseg_mode: String(o.psm || 11) });
+  const cv = document.createElement("canvas"); cv.width = img.width; cv.height = img.height;
+  cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
+  const r = await w.recognize(cv, {}, { blocks: true, text: true });
+  return r.data;
 }
 async function phoneRead(blobs) {
   if (!ocrWorker) status('<div class="qitem"><div class="spin"></div><span>Getting the card reader ready. The first time takes a little while; after that it works offline.</span></div>');
-  let reads;
-  try { reads = []; for (const b of blobs.filter(Boolean)) reads.push(await readOne(b)); }
-  catch (e) { throw { code: e && e.code === "ocr_load" ? "ocr_load" : "ocr_failed" }; }
-  const lines = reads.flatMap(r => r.lines);
-  const f = BC.parseCardText(lines, {});
+  let jsQR = null; try { jsQR = await loadJsQR(); } catch {}
+  const qr = jsQR ? (img => jsQR(img.data, img.width, img.height, { inversionAttempts: "attemptBoth" })) : null;
+  const reads = [];
+  try {
+    for (const b of blobs.filter(Boolean)) {
+      const ph = PHOTO_OF.get(b), key = ocrLangs().join(","), hit = ph && READ_DONE.get(ph);
+      if (hit && hit.key === key && ((ph.rot || 0) === hit.rot || (ph.rot || 0) === (hit.rot + hit.res.deg) % 360)) { reads.push(Object.assign({}, hit.res, { deg: (ph.rot || 0) === hit.rot ? hit.res.deg : 0 })); continue; }
+      const img = await pixelsFor(b); if (!img) continue;
+      const res = await READER.read(img, ocrRecognize, { langs: ocrLangs(), qr }); delete res.upright;
+      if (ph) READ_DONE.set(ph, { key, rot: ph.rot || 0, res });
+      reads.push(res);
+    }
+  } catch (e) { throw { code: e && e.code === "ocr_load" ? "ocr_load" : "ocr_failed" }; }
+  if (!reads.length) throw { code: "ocr_failed" };
+  const lines = reads[0].lines.concat(reads[1] ? reads[1].lines.map(l => Object.assign({}, l, { back: true })) : []);
+  let f = BC.parseCardText(lines, {});
+  for (const r of reads) if (r.qrText) f = READER.combine(f, r.qrText);
   const letters = lines.filter(l => /\p{L}{2}/u.test(l.text)).length;
-  const conf = Math.min(...reads.map(r => r.conf));
-  return Object.assign({ is_card: letters >= 2, rotation: reads[0] ? reads[0].deg : 0, rotation_back: reads[1] ? reads[1].deg : 0,
-    name_original: f.nameNative || "", company_original: "", title_original: "", original_text: f.original, translation: "",
-    languages: ocrLangs().map(k => (OCR_LANGS.find(x => x[0] === k) || [k, k])[1]), confidence: conf >= 85 ? "medium" : "low" }, f);
+  const sharp = reads[0].sharp;
+  const blurry = sharp < 16 || (sharp < 25 && !f.phones.length && !f.emails.length);
+  const good = (f.name ? 1 : 0) + (f.phones.length ? 1 : 0) + (f.emails.length ? 1 : 0) + (f.company ? 1 : 0);
+  const on = ocrLangs(), all = lines.map(l => l.text).join(" ") + " " + (f.emails || []).join(" ");
+  let langTip = "";
+  if (!on.includes("chi_sim") && /\b(china|zhejiang|jiangsu|shandong|guangdong|hangzhou|shanghai|beijing|shenzhen|guangzhou|suzhou|ningbo|tianjin|chengdu|wuhan)\b|@(163|126|188|qq|sina|sohu)\.com|\.cn\b|\+86/i.test(all)) langTip = "This card looks Chinese. To read the Chinese name and labels too, turn on Chinese under Card languages and scan it again.";
+  else if (!on.includes("jpn") && /\b(japan|tokyo|osaka|kyoto|nagoya|yokohama)\b|\.jp\b|\+81/i.test(all)) langTip = "This card looks Japanese. To read the Japanese text too, turn on Japanese under Card languages and scan it again.";
+  else if (!on.includes("rus") && !(f.name && f.title) && /\b(russia|moscow|moskva)\b|\.ru\b|\.рф|\+7[\s(]/i.test(all)) langTip = "This card looks Russian. To read the Russian text too, turn on Russian under Card languages and scan it again.";
+  else if (!on.includes("kor") && /\b(korea|seoul|busan)\b|\.kr\b|\+82/i.test(all)) langTip = "This card looks Korean. To read the Korean text too, turn on Korean under Card languages and scan it again.";
+  return Object.assign({ is_card: letters >= 2 || !!reads[0].qrText, rotation: reads[0].deg, rotation_back: reads[1] ? reads[1].deg : 0,
+    name_original: f.nameNative && f.nameNative !== f.name ? f.nameNative : (f.nameNative || ""), company_original: f.companyNative || "", title_original: f.titleNative || "", address_original: f.addressNative || "",
+    original_text: f.original, translation: "", blurry, langTip, fromQr: f.fromQr || "",
+    languages: ocrLangs().map(k => (OCR_LANGS.find(x => x[0] === k) || [k, k])[1]), confidence: !blurry && good >= 3 ? "medium" : "low" }, f);
+}
+function bannerFor(c) {
+  if (!c) return "";
+  if (c.blurry) return '<p class="muted small"><strong>This photo is blurry,</strong> so some details may be missing or wrong. For a better read, take it again a little closer, hold the phone still, and tap the card on the screen to focus first.</p>';
+  if (c.langTip) return '<p class="muted small">' + esc(c.langTip) + "</p>";
+  if (c.confidence === "low") return '<p class="muted small">Some of this was hard to read. Please check it.</p>';
+  return "";
 }
 function aiErr(e) {
   const code = e && e.code;
@@ -937,7 +960,7 @@ async function rereadWithBack(file) {
     merged.phones = dedupe([...(cur.phones || []), ...(r.phones || [])], p => BC.last10(p.number));
     merged.emails = dedupe([...(cur.emails || []), ...(r.emails || [])], e => e.toLowerCase());
     merged.tags = cur.tags; merged.metAt = cur.metAt; merged.followUp = cur.followUp;
-    draft.c = merged; fillForm(merged); $("editBanner").innerHTML = "";
+    draft.c = merged; fillForm(merged); $("editBanner").innerHTML = bannerFor(r);
   } catch (e) { $("editBanner").innerHTML = '<p class="muted small">' + esc(aiErr(e)) + "</p>"; }
 }
 const dedupe = (arr, key) => { const s = new Set(); return arr.filter(x => { const k = key(x); if (!k || s.has(k)) return false; s.add(k); return true; }); };
@@ -984,9 +1007,9 @@ $("pickGroup").addEventListener("change", async e => {
   location.hash = "#scan";
   status('<div class="qitem"><div class="spin"></div><span>Finding each card…</span></div>');
   let src, all = [];
-  try { src = await loadPixels(f, 3000); if (window.SCAN && src.img) all = SCAN.detect(src.img, { minFrac: 0.02 }); } catch { status("That photo couldn't be opened."); return; }
+  try { src = await loadPixels(f, 3000); if (window.SCAN && src.img) { all = SCAN.findCards(src.img, 12).map(x => ({ quad: x.quad, fine: true })); if (all.length < 2) all = SCAN.detect(src.img, { minFrac: 0.02 }); } } catch { status("That photo couldn't be opened."); return; }
   if (all.length >= 2) {
-    const items = all.slice(0, 12).map((q, i) => ({ i, st: "Waiting", name: "", photo: { src, quad: SCAN.inset(q.quad, 0.02), found: true } }));
+    const items = all.slice(0, 12).map((q, i) => ({ i, st: "Waiting", name: "", photo: { src, quad: SCAN.inset(q.quad, q.fine ? 0.008 : 0.02), found: true } }));
     const draw = () => { $("queue").innerHTML = items.map(it => '<div class="qitem glass">' + (it.url ? '<img src="' + it.url + '" alt="">' : "") + (it.st === "Reading" ? '<div class="spin"></div>' : "") + "<span><strong>" + esc(it.name || "Card " + (it.i + 1)) + '</strong><br><span class="muted small">' + esc(it.st) + "</span></span></div>").join(""); };
     status(all.length + " cards found. Reading each one on its own…"); draw();
     let n = 0;
@@ -1219,13 +1242,13 @@ $("readAgain").addEventListener("click", async () => {
     const j = await aiRead([draft.front && draft.front.ai, draft.back && draft.back.ai].filter(Boolean));
     const r = fromAi(j, cur);
     ["notes", "place", "event", "introducedBy", "tags", "metAt", "followUp", "stars"].forEach(k => { r[k] = cur[k]; });
-    draft.c = r; fillForm(r); $("editBanner").innerHTML = "";
+    draft.c = r; fillForm(r); $("editBanner").innerHTML = bannerFor(r);
   } catch (e) { $("editBanner").innerHTML = '<p class="muted small">' + esc(aiErr(e)) + "</p>"; }
 });
 function openEditor(c, fromScan) {
   if (c) draft = { c: Object.assign({}, c), frontBlob: null, backBlob: null, isNew: false };
   $("editTitle").textContent = draft.isNew ? (draft.c.name ? "Check the details" : "New contact") : "Edit contact";
-  $("editBanner").innerHTML = draft.c.confidence === "low" ? '<p class="muted small">Some of this was hard to read. Please check it.</p>' : "";
+  $("editBanner").innerHTML = bannerFor(draft.c);
   $("addBack").hidden = false; $("addBack").textContent = draft.backBlob || draft.c.back ? "Retake back side" : "Add back side";
   $("readAgain").hidden = true;
   fillForm(draft.c); renderEditImgs();
@@ -1257,7 +1280,7 @@ $("editForm").addEventListener("submit", async e => {
       if (draft.frontBlob && !c.front) { try { c.front = (await ASSETS.upload(draft.frontBlob, { type: "image/jpeg" })).id; } catch {} }
       if (draft.backBlob && !c.back) { try { c.back = (await ASSETS.upload(draft.backBlob, { type: "image/jpeg" })).id; } catch {} }
     }
-    c.review = false; delete c.confidence;
+    c.review = false; delete c.confidence; delete c.blurry; delete c.langTip;
     const isNew = draft.isNew;
     await save(c);
     closeSheet("sh-edit"); status(""); $("queue").innerHTML = "";

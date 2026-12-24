@@ -1,6 +1,6 @@
 // My card book: offline helper. Keeps the app working with no signal, and shows card photos kept on the phone.
 const SHELL = "cardbook-shell-v1", LIBS = "cardbook-libs-v1";
-const FILES = ["./", "index.html", "styles.css", "lib.js", "scan.js", "app.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const FILES = ["./", "index.html", "styles.css", "lib.js", "scan.js", "reader.js", "app.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, LIBS].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 function photo(id) {
